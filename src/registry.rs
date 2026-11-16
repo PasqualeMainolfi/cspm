@@ -348,7 +348,7 @@ impl ModuleTools {
                 } else {
                     let mes_err = log_message(
                         LogMessageType::Error(
-                            format!("Version {} for module {} does not exists", colored_name!(pname), colored_version!(passed_version))
+                            format!("Version {} for module {} does not exists", colored_version!(passed_version), colored_name!(pname))
                         ),
                         Some("RESOLVE-DEPS"),
                         false
@@ -357,8 +357,8 @@ impl ModuleTools {
                     return Err(anyhow::anyhow!(mes_err))
                 }
             } else {
-                if let Some(latest) = versions.last() {
-                    return Ok(latest.clone())
+                if let Some(latest) = ModuleTools::latest_version(versions) {
+                    return Ok(latest)
                 }
             }
         }
@@ -381,6 +381,16 @@ impl ModuleTools {
         (name.to_string(), version.to_string())
     }
 
+    /// Highest version by numeric comparison (registry order is not guaranteed).
+    /// Entries that are not valid `major.minor.patch` versions are ignored.
+    pub fn latest_version(versions: &[String]) -> Option<String> {
+        versions
+            .iter()
+            .filter_map(|v| Version::parse(v).ok().map(|parsed| (parsed, v)))
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, v)| v.clone())
+    }
+
 }
 
 pub enum VersionStatus {
@@ -389,7 +399,8 @@ pub enum VersionStatus {
     Old
 }
 
-#[derive(Debug)]
+// field order (major, minor, patch) makes the derived Ord numeric and lexicographic
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
     pub major: u32,
     pub minor: u32,
@@ -404,10 +415,10 @@ impl Version {
             .collect::<Result<Vec<_>, _>>();
 
         match splitted_version {
-            Ok(vers) => {
+            Ok(vers) if vers.len() == 3 => {
                 Ok(Version { major: vers[0], minor: vers[1], patch: vers[2] })
             },
-            Err(_) => {
+            _ => {
                 let mes_err = log_message(
                     LogMessageType::Error(
                         "Invalid version. Version must be in numeric format [major.minor.patch]. Semantic version is not allowed".to_string()
@@ -435,5 +446,27 @@ impl Version {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(list: &[&str]) -> Vec<String> { list.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn latest_version_is_numeric_max_not_last() {
+        assert_eq!(ModuleTools::latest_version(&v(&["0.9.0", "0.10.0", "0.2.0"])), Some("0.10.0".to_string()));
+        assert_eq!(ModuleTools::latest_version(&v(&["1.0.0", "bad", "0.5.0"])), Some("1.0.0".to_string()));
+        assert_eq!(ModuleTools::latest_version(&v(&[])), None);
+    }
+
+    #[test]
+    fn parse_rejects_wrong_arity_without_panicking() {
+        assert!(Version::parse("1.0").is_err());
+        assert!(Version::parse("1").is_err());
+        assert!(Version::parse("1.0.0.0").is_err());
+        assert!(Version::parse("1.2.3").is_ok());
     }
 }

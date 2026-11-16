@@ -562,12 +562,18 @@ pub fn update_package(modules: Option<Vec<String>>, force: bool) -> Result<()> {
         }
     }
 
+    // without explicit modules, update every direct dependency declared in Cspm.toml
+    let candidates: Vec<String> = match &modules {
+        Some(mods) => mods.clone(),
+        None => installed_modules.keys().cloned().collect(),
+    };
+
     let mut to_update: HashSet<String> = HashSet::new();
-    if let Some(mods) = &modules {
-        for module in mods.iter() {
+    {
+        for module in candidates.iter() {
             if let Some(rvers) = registry.query_registry(&module) {
                 let parsed_registry_version = Version::parse(&rvers)?;
-                let latest_version = ModuleTools::resolve_module_version(&module, Some(rvers.clone()))?;
+                let latest_version = ModuleTools::resolve_module_version(&module, None)?;
                 match parsed_registry_version.compare(&Version::parse(&latest_version)?) {
                     VersionStatus::Young => {
                         log_message(
@@ -576,7 +582,7 @@ pub fn update_package(modules: Option<Vec<String>>, force: bool) -> Result<()> {
                             true
                         );
                     },
-                    VersionStatus::Old => { to_update.insert(colored_name_version!(module, latest_version)); },
+                    VersionStatus::Old => { to_update.insert(pkg_full_name!(module, latest_version)); },
                     VersionStatus::Same => {
                         log_message(
                             LogMessageType::Info(format!("Module {} already exists", colored_name!(module))),
@@ -593,8 +599,6 @@ pub fn update_package(modules: Option<Vec<String>>, force: bool) -> Result<()> {
                 );
             }
         }
-    } else {
-        to_update = registry.from_registry_to_list();
     }
 
     for entry in to_update.iter() {
@@ -659,8 +663,8 @@ pub fn sync_project() -> Result<()> {
 
     for (d, v) in manifest_toml.dependencies.iter() {
         if let Ok(pkg) = remote_registry.fetch_and_get(d) {
-            if let Some(latest) = pkg.versions.last() {
-                if v == latest {
+            if let Some(latest) = ModuleTools::latest_version(&pkg.versions) {
+                if *v == latest {
                     log_message(
                         LogMessageType::Info(format!("Module {} is up to date", colored_name!(d))),
                         Some("SYNC"),
@@ -1090,7 +1094,7 @@ pub fn install_plugins(rstoptions: &Vec<String>) -> Result<()> {
             true => {
                 to_add = rstoptions
                     .iter()
-                    .filter(|entry| matches!(entry.as_str(), "install" | "--force" | "-f"))
+                    .filter(|entry| !matches!(entry.as_str(), "install" | "--force" | "-f"))
                     .cloned()
                     .collect();
             },

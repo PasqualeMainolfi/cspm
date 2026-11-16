@@ -280,12 +280,22 @@ pub fn upgrade_globally(modules: Option<Vec<String>>, force: bool) -> Result<()>
     let mut mregistry = LocalRegistry::new(&pths.modules_registry, RegistryMode::ModulesMode);
     mregistry.read_internal_registry()?;
 
+    // without explicit modules, upgrade every globally installed module
+    let candidates: Vec<String> = match &modules {
+        Some(mods) => mods.clone(),
+        None => mregistry
+            .from_registry_to_list()
+            .iter()
+            .map(|entry| ModuleTools::parse_module_name(entry).0)
+            .collect(),
+    };
+
     let mut to_update: HashSet<String> = HashSet::new();
-    if let Some(mods) = &modules {
-        for module in mods.iter() {
+    {
+        for module in candidates.iter() {
             if let Some(rvers) = mregistry.query_registry(&module) {
                 let parsed_registry_version = Version::parse(&rvers)?;
-                let latest_version = ModuleTools::resolve_module_version(&module, Some(rvers.clone()))?;
+                let latest_version = ModuleTools::resolve_module_version(&module, None)?;
                 match parsed_registry_version.compare(&Version::parse(&latest_version)?) {
                     VersionStatus::Young => {
                         log_message(
@@ -316,8 +326,6 @@ pub fn upgrade_globally(modules: Option<Vec<String>>, force: bool) -> Result<()>
 
             }
         }
-    } else {
-        to_update = mregistry.from_registry_to_list();
     }
 
     for entry in to_update.iter() {
