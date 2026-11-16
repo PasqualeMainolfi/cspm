@@ -139,7 +139,7 @@ pub enum CsCommands {
     /// Run Csound project
     Run {
         /// Specify Csound build options
-        #[arg(long = "csoptions", num_args = 0.., trailing_var_arg = true)]
+        #[arg(long = "csoptions", num_args = 0.., trailing_var_arg = true, allow_hyphen_values = true)]
         csoptions: Vec<String>
     },
 

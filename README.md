@@ -1,131 +1,228 @@
-# cspm: A Modern Package Manager for Csound
+# cspm: a package manager for Csound
 
-**NOTE: THIS PROJECT IS CURRENTLY A WORK IN PROGRESS. A REMOTE REGISTRY IS NOT YET AVAILABLE, BUT IT WILL BE IMPLEMENTED SOON!**      
+> **Status: work in progress.** The module registry ([cs-modules](https://github.com/PasqualeMainolfi/cs-modules)) is still being tested, and formats and commands may change before the first stable release.
 
-**cspm** is a modern, fast, and deterministic package and project manager for the [Csound](https://csound.com/), written in Rust.
+**cspm** is a package and project manager for [Csound](https://csound.com/), written in Rust.
 
-It brings modern dependency management (similar to `cargo` or `npm`) to the Csound ecosystem.  
-With `cspm`, you can easily initialize projects, manage third-party modules (UDOs) or projects (CSD), share and download modules from the community, and create fully reproducible projects through manifests and lockfiles. 
-This ensures that the exact same module versions are used across different systems and environments.
+It brings `cargo`/`npm`-style dependency management to Csound. You can create projects, add community modules (UDO libraries), share whole projects, and reproduce them exactly on another machine through a manifest (`Cspm.toml`) and a lockfile (`Cspm.lock`).
 
 ---
 
 ## Features
 
-- **Simple Dependency Management**: Add, update, or remove Csound modules with a single command.
-- **Deterministic Builds**: Uses a Cspm.lock file with cryptographic checksums (SHA-256) to ensure your project produces exactly the same results on any machine.
-- **Recursive Dependency Resolution**: Automatically resolves and installs complete dependency trees.
-- **Global Module Cache**: Modules are downloaded only once and stored in a global cache, allowing subsequent projects to reuse them instantly.
-- **Local or Global Installation**: Modules can be installed either locally within a project or globally for system-wide use.
-- **Module Discovery**: Search the registry to quickly find available modules and versions.
-- **TOML-based Manifests**: Clean and human-readable Cspm.toml files define your project configuration and dependencies.
-- **Built-in Runner**: Run your Csound projects directly with cspm run.
-- **Plugin Installation via Risset**: Install and manage Csound plugins directly through Risset, integrated into cspm.
+- **Dependency management**: add, update and remove modules with one command.
+- **Reproducible builds**: `Cspm.lock` stores the exact version and a SHA-256 checksum of every installed module.
+- **Recursive resolution**: the full dependency tree is resolved and installed automatically.
+- **Global cache**: each module version is downloaded once and reused across projects.
+- **Local or global install**: modules can live inside the project or in a global location.
+- **Module search**: look up modules and their versions in the registry.
+- **Built-in runner**: `cspm run` checks the project's dependencies and then runs Csound on the entry point.
+- **Plugins through [risset](https://github.com/csound-plugins/risset)**: binary Csound plugins are installed with risset and recorded in the manifest.
 
 ---
 
 ## Installation
 
-*Note: Pre-compiled binaries will be available in the Releases tab soon.*
-
-If you have [Rust and Cargo](https://rustup.rs/) installed, you can build and install `cspm` from source:
+Pre-compiled binaries will be published in the Releases tab. Until then, build from source with [Rust and Cargo](https://rustup.rs/):
 
 ```bash
-git clone <https://github.com/PasqualeMainolfi/cspm.git>
+git clone https://github.com/PasqualeMainolfi/cspm.git
 cd cspm
 cargo install --path .
-```
-
-Verify the installation
-
-```bash
 cspm --version
 ```
 
-Add a community module to your project:
+Csound must be installed and on your `PATH` for `cspm run`. risset is installed automatically (via [uv](https://docs.astral.sh/uv/)) the first time you use `cspm risset`.
+
+---
+
+## Quick start
+
+Create a project (`-p`) or a module (`-m`):
 
 ```bash
-cspm add [module]
+cspm init -n my_synth -p
+cd my_synth
 ```
 
+Add modules from the registry, as the latest version or a pinned one:
+
 ```bash
-cspm add [module1, module2, ...]
+cspm add foo
+cspm add foo@0.1.0 bar
 ```
 
-Run a `.csd` project
+Use them from your Csound code. Modules are installed in `cs_modules/<name>@<version>/`:
 
-```bash
-cspm run [cs_options]
+```csound
+#include "cs_modules/foo@0.1.0/src/foo.udo"
 ```
 
-Install plugins via risset
+The path is relative to the project root, which is the directory `cspm run` is launched from. A path relative to the `.csd` file (`../cs_modules/...`) works too.
+
+Run the project:
 
 ```bash
-cspm risset install [plugin]
+cspm run
+cspm run --csoptions -odac -m0
 ```
 
-Or, you can download a shared `.csd` or `orc/sco` Csound project and build it from manifest or lock file
+Install a plugin with risset:
 
 ```bash
-cspm take [project]
-cd project
+cspm risset install <plugin>
+```
+
+On another machine, rebuild the environment from the lockfile:
+
+```bash
+cspm build --from-lock
+```
+
+---
+
+## Project layout
+
+```text
+my_synth/
+├── Cspm.toml        # manifest (commit this)
+├── Cspm.lock        # exact resolved versions + checksums (commit this)
+├── .config.toml     # local cspm settings (git-ignored)
+├── .gitignore
+├── cs_modules/      # installed modules (git-ignored)
+│   ├── foo@0.1.0/
+│   └── bar@0.1.0/
+└── src/
+    └── main.csd     # entry point
+```
+
+`cs_modules/` and `.config.toml` must be listed in `.gitignore`. `cspm init` creates a `.gitignore` that already does this.
+
+Modules installed globally (`cspm install`, `cspm init -g`) and the download cache are stored in the platform data directory:
+
+| OS | Path |
+|---|---|
+| macOS | `~/Library/Application Support/org.csound.cspm` |
+| Linux | `~/.local/share/cspm` |
+| Windows | `%APPDATA%\csound\cspm\data` |
+
+---
+
+## Cspm.toml
+
+```toml
+plugins = ["klib"]           # plugins installed with `cspm risset install`
+
+[package]
+name = "my_synth"
+version = "0.1.0"
+mode = "cs-project"          # "cs-project" (.csd or .orc/.sco) or "cs-module" (.udo)
+description = "An FM synthesizer"
+repository = ""
+authors = ["Your Name <you@example.com>"]
+license = "MIT"
+cs_version = "7.0"           # Csound version the package targets
+include = ["src"]            # files/folders included in the package
+
+[main]
+src = "src"
+csd = "src/main.csd"         # entry point for a cs-project
+# orc = "src/main.orc"       # ...or an orc/sco pair
+# sco = "src/main.sco"
+# udo = "src/my_module.udo"  # entry point for a cs-module
+
+[dependencies]
+foo = "0.1.0"
+bar = "0.2.3"
+```
+
+`plugins` is a top-level key, so it must come before the first `[table]`.
+
+## Cspm.lock
+
+Generated by cspm. Do not edit it by hand.
+
+```toml
+version = 1
+
+[[package]]
+name = "foo"
+version = "0.1.0"
+source = "https://api.github.com/repos/PasqualeMainolfi/cs-modules/contents/modules"
+checksum = "c8fe1983db0d960b021c92e4b1d2f10825094249085ec613112822abfe45e474"
+dependencies = ["bar@0.1.0"]
+
+[[package]]
+name = "bar"
+version = "0.1.0"
+source = "https://api.github.com/repos/PasqualeMainolfi/cs-modules/contents/modules"
+checksum = "08bc6e45b79fc9e9fd56a930eb472d6b246f24aae8ae5d1850f79b939a9cbb31"
+```
+
+`cspm build --from-lock` reinstalls exactly these versions and fails if a downloaded module does not match its checksum.
+
+---
+
+## Versioning
+
+Versions use the numeric `major.minor.patch` format (for example `1.2.0`). Each part must be a number, and versions are compared numerically, so `0.10.0` is newer than `0.9.0`.
+
+- Dependencies are pinned to an exact version. Version ranges are not supported yet.
+- With no version (`cspm add foo`), cspm installs the latest version available.
+- Only one version of a module can be installed in a project, because Csound has a single global namespace for opcodes. If two dependencies need different versions of the same module, cspm stops with a conflict error.
+- `cspm update` with no arguments updates every direct dependency in `Cspm.toml` to its latest version. `cspm update foo` updates only `foo`.
+
+---
+
+## Publishing a module or project
+
+Modules and projects are published to the [cs-modules](https://github.com/PasqualeMainolfi/cs-modules) repository through pull requests:
+
+1. Fork cs-modules.
+2. Add your package:
+   - a module goes in `modules/<name>/<version>/`;
+   - a project goes in `projects/<name>/`.
+3. Run `cspm publish` in your package directory. It validates the structure, the manifest and the versions, and checks for conflicts with existing packages.
+4. Open a pull request. Once it is reviewed and merged, the package becomes available to everyone.
+
+A shared project can be downloaded and set up with:
+
+```bash
+cspm take <project>
+cd <project>
 cspm build
 ```
 
-## Cspm.toml file
-
-```toml
-[package]
-name = "my_synth" # name of module/project
-version = "0.1.0"
-mode = "cs-module" # package mode: cs-module (.udo) or cs-project (.csd or .orc/.sco)
-description = "An awesome FM synthesizer"
-authors =["<you@example.com>"]
-license = "MIT"
-cs_version = "7.0" # csound version
-include = ["src"] # files/folders to include in the package
-plugins = []
-
-[dependencies]
-module1 = "1.0.0"
-module2 = "2.1.3"
-
-[main]
-src = "src" # main folder
-csd = "src/main.csd" # entry point
-# orc = "src/main.orc"
-# sco = "src/main.sco"
-```
+---
 
 ## Command reference
 
-```text
-[cspm]: a modern package manager for Csound
+| Command | Description |
+|---|---|
+| `init -n <name> [-p\|-m] [-g]` | Create a project (`-p`, default) or a module (`-m`); `-g` uses global modules |
+| `add <module[@version]>...` | Add dependencies to the project |
+| `remove <module>...` | Remove dependencies from the project |
+| `update [module]...` | Update project dependencies to the latest version |
+| `reinstall <module>...` | Reinstall project dependencies |
+| `sync` | Check the project environment and report outdated modules |
+| `build [--from-lock] [-g]` | Install dependencies from the manifest or from the lockfile |
+| `run [--csoptions <opts>...]` | Check dependencies and run the entry point with Csound |
+| `validate` | Check `Cspm.toml` and fix issues automatically |
+| `publish` | Validate a package before opening a pull request |
+| `install <module>...` | Install modules globally (no manifest) |
+| `uninstall <module>...` | Uninstall global modules |
+| `upgrade [module]...` | Upgrade global modules to the latest version |
+| `refresh <module>...` | Reinstall global modules |
+| `risset <args>...` | Run risset (e.g. `install <plugin>`) and record plugins in the manifest |
+| `search <module>` | Show module info from the registry |
+| `take <project>` | Download a shared project |
+| `cache [--list\|--clean]` | Inspect or clear the download cache |
+| `version` | Show the cspm version |
 
-Usage: cspm <COMMAND>
+Commands that resolve dependencies accept `-f`/`--force`. Run `cspm <command> --help` for details.
 
-Commands:
-  init                    Create a new Csound project
-  add                     Add dependencies to the project
-  install                 Install modules globally (without manifest)
-  uninstall               Uninstall modules globally (without manifest)
-  upgrade                 Upgrade global modules (without manifest)
-  reinstall               Reinstall dependencies to the project
-  remove                  Remove dependencies from the project
-  update                  Update the project dependencies
-  refresh                 Reinstall module (globally)
-  cache                   Manage cspm cache
-  sync                    Check the project environment status
-  build                   Build project from manifest or lock file
-  publish                 Validate module structure and metadata before creating a Pull Request
-  run                     Run Csound project
-  validate                Check Cspm.toml file and fixes issues automatically
-  risset                  Install plugins using risset
-  search                  Display module info
-  take                    Download a shared Csound project
-  version, -v, --version  Display cspm version
-  help                    Print this message or the help of the given subcommand(s)
+---
 
-Options:
-  -h, --help  Print help
-```
+## License
+
+See [LICENSE](LICENSE).
