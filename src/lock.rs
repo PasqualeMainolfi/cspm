@@ -1,5 +1,5 @@
 use anyhow::Result;
-use std::{ fs, path::Path, collections::HashSet };
+use std::{ fs, path::Path, collections::BTreeSet };
 use serde::{ Deserialize, Serialize };
 use crate::common::ManageToml;
 
@@ -11,8 +11,8 @@ pub struct LockFile {
     #[serde(default, rename = "package", skip_serializing_if = "Vec::is_empty")]
     pub package: Vec<LockChild>,
 
-    #[serde(default, rename = "plugins", skip_serializing_if = "HashSet::is_empty")]
-    pub plugins: HashSet<String>
+    #[serde(default, rename = "plugins", skip_serializing_if = "BTreeSet::is_empty")]
+    pub plugins: BTreeSet<String>
 }
 
 impl ManageToml for LockFile {

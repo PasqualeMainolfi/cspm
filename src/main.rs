@@ -201,7 +201,7 @@ fn main() {
         CsCommands::Risset { rstoptions } => {
             log_message(LogMessageType::Info("Install plugins using risset".to_string()), None, true);
             if let Err(e) = install_plugins(&rstoptions) {
-                log_message(LogMessageType::Error(format!("Failed to uninstall the module:\n{}", e)), None, true);
+                log_message(LogMessageType::Error(format!("risset command failed:\n{}", e)), None, true);
                 return
             }
         },

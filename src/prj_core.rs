@@ -6,7 +6,7 @@ use std::{
     process::Command,
     path::Path,
     io::Write,
-    collections::{ HashSet, VecDeque },
+    collections::{ BTreeSet, HashSet, VecDeque },
     { fs, fs::OpenOptions },
 };
 
@@ -815,6 +815,7 @@ pub fn build_from_manifest(global: bool) -> Result<()> {
             true
         );
 
+        check_risset()?;
         let mut rsoptions = vec!["install".to_string()];
         rsoptions.extend(manifest.plugins.clone());
         run_risset(&rsoptions)?;
@@ -992,6 +993,7 @@ pub fn build_from_lock(global: bool) -> Result<()> {
             true
         );
 
+        check_risset()?;
         let mut rsoptions = vec!["install".to_string()];
         rsoptions.extend(lockfile.plugins);
         run_risset(&rsoptions)?;
@@ -1083,87 +1085,140 @@ pub fn run_project(csoptions: &Vec<String>) -> Result<()> {
     Ok(())
 }
 
-pub fn install_plugins(rstoptions: &Vec<String>) -> Result<()> {
-    // check if risset is installed
-    check_risset()?;
+/// risset global options that take a value as the next argument
+const RISSET_GLOBAL_OPTS_WITH_VALUE: [&str; 1] = ["--user-plugins-path"];
 
-    if let Ok(()) = run_risset(rstoptions) {
-        let mut to_add = HashSet::new();
-        let mut to_remove = HashSet::new();
-        match rstoptions.contains(&"install".to_string()) {
-            true => {
-                to_add = rstoptions
-                    .iter()
-                    .filter(|entry| !matches!(entry.as_str(), "install" | "--force" | "-f"))
-                    .cloned()
-                    .collect();
-            },
-            false => {
-                match rstoptions.contains(&"remove".to_string()) {
-                    true => {
-                        to_remove = rstoptions
-                            .iter()
-                            .filter(|entry| !matches!(entry.as_str(), "remove" | "--force" | "-f"))
-                            .collect();
-                    },
-                    false => { }
+/// Split risset arguments into (global options, subcommand, subcommand arguments).
+/// Global options are the ones placed before the subcommand (e.g. `--update install foo`).
+fn split_risset_args(args: &[String]) -> (Vec<String>, Option<String>, Vec<String>) {
+    let mut globals = Vec::new();
+    let mut iter = args.iter();
+
+    while let Some(arg) = iter.next() {
+        if arg.starts_with('-') {
+            globals.push(arg.clone());
+            if RISSET_GLOBAL_OPTS_WITH_VALUE.contains(&arg.as_str()) {
+                if let Some(value) = iter.next() {
+                    globals.push(value.clone());
                 }
             }
-        };
-
-        if !to_add.is_empty() || !to_remove.is_empty() {
-            if let Ok(proot) = get_root(false, &ProjectRootMode::ProjectRoot, false) {
-                let manifest_path = proot.join(MANIFEST_FILE);
-                let lockfile_path = proot.join(LOCK_FILE);
-                if manifest_path.exists() && manifest_path.is_file() {
-
-                    log_message(
-                        LogMessageType::Info("Update Cspm.toml".to_string()),
-                        Some("RISSET"),
-                        true
-                    );
-
-                    let mut mtoml = Manifest::open_toml(&manifest_path)?;
-                    mtoml.plugins.extend(to_add.clone());
-                    mtoml.plugins.retain(|plug| !to_remove.contains(plug));
-
-                    // load lockfile
-                    log_message(
-                        LogMessageType::Info("Update Cspm.lock".to_string()),
-                        Some("RISSET"),
-                        true
-                    );
-
-                    let mut lockfile: LockFile = if !lockfile_path.exists() {
-                        LockFile { version: LOCK_VERSION, ..Default::default() }
-                    } else {
-                        LockFile::open_toml(&lockfile_path)?
-                    };
-
-                    lockfile.plugins.extend(to_add);
-                    lockfile.plugins.retain(|plug| !to_remove.contains(plug));
-
-                    log_message(
-                        LogMessageType::Info("Write Cspm.toml".to_string()),
-                        Some("RISSET"),
-                        true
-                    );
-
-                    Manifest::write_toml(&manifest_path, &mtoml)?;
-
-                    log_message(
-                        LogMessageType::Info("Write Cspm.lock".to_string()),
-                        Some("RISSET"),
-                        true
-                    );
-
-                    LockFile::write_toml(&lockfile_path, &lockfile)?;
-                }
-            }
+        } else {
+            return (globals, Some(arg.clone()), iter.cloned().collect())
         }
     }
 
+    (globals, None, Vec::new())
+}
+
+fn is_glob(pattern: &str) -> bool {
+    pattern.contains(['*', '?', '['])
+}
+
+/// Match a name against a shell-style glob pattern (`*`, `?`, `[...]`), like risset does.
+fn glob_match(pattern: &str, name: &str) -> bool {
+    if !is_glob(pattern) {
+        return pattern == name
+    }
+
+    let mut re = String::from("^");
+    let mut in_class = false;
+    for c in pattern.chars() {
+        match c {
+            '*' if !in_class => re.push_str(".*"),
+            '?' if !in_class => re.push('.'),
+            '[' if !in_class => { in_class = true; re.push('[') },
+            ']' if in_class => { in_class = false; re.push(']') },
+            '!' if in_class && re.ends_with('[') => re.push('^'),
+            _ if in_class && c != '\\' => re.push(c),
+            _ => re.push_str(&regex::escape(&c.to_string())),
+        }
+    }
+    re.push('$');
+
+    regex::Regex::new(&re).map(|r| r.is_match(name)).unwrap_or(false)
+}
+
+pub fn install_plugins(rstoptions: &Vec<String>) -> Result<()> {
+    // check if risset is installed
+    check_risset()?;
+    run_risset(rstoptions)?;
+
+    let (globals, subcommand, subargs) = split_risset_args(rstoptions);
+    let action = match subcommand.as_deref() {
+        Some(cmd @ ("install" | "remove")) => cmd.to_string(),
+        _ => return Ok(()) // other risset commands do not change the manifest
+    };
+
+    // plugin names or glob patterns (risset install/remove take no options with values)
+    let patterns: Vec<&String> = subargs.iter().filter(|a| !a.starts_with('-')).collect();
+    if patterns.is_empty() { return Ok(()) }
+
+    // plugins are recorded only inside a project
+    let Ok(proot) = get_root(false, &ProjectRootMode::ProjectRoot, false) else { return Ok(()) };
+    let manifest_path = proot.join(MANIFEST_FILE);
+    let lockfile_path = proot.join(LOCK_FILE);
+    if !manifest_path.is_file() { return Ok(()) }
+
+    let mut mtoml = Manifest::open_toml(&manifest_path)?;
+    let mut lockfile: LockFile = if !lockfile_path.exists() {
+        LockFile { version: LOCK_VERSION, ..Default::default() }
+    } else {
+        LockFile::open_toml(&lockfile_path)?
+    };
+
+    if action == "install" {
+        // resolve names and globs against what risset actually installed
+        let installed = list_installed_plugins(&globals)?;
+        let mut to_add = BTreeSet::new();
+
+        for pattern in patterns {
+            let matched: Vec<&String> = installed.iter().filter(|p| glob_match(pattern, p)).collect();
+            if matched.is_empty() {
+                log_message(
+                    LogMessageType::Warning(
+                        format!("{} is not among the installed plugins. Not recorded in Cspm.toml", colored_name!(pattern))
+                    ),
+                    Some("RISSET"),
+                    true
+                );
+            }
+            to_add.extend(matched.into_iter().cloned());
+        }
+
+        mtoml.plugins.extend(to_add.iter().cloned());
+        lockfile.plugins.extend(to_add);
+    } else {
+        mtoml.plugins.retain(|plug| !patterns.iter().any(|p| glob_match(p, plug)));
+        lockfile.plugins.retain(|plug| !patterns.iter().any(|p| glob_match(p, plug)));
+    }
+
+    log_message(LogMessageType::Info("Write Cspm.toml".to_string()), Some("RISSET"), true);
+    Manifest::write_toml(&manifest_path, &mtoml)?;
+
+    log_message(LogMessageType::Info("Write Cspm.lock".to_string()), Some("RISSET"), true);
+    LockFile::write_toml(&lockfile_path, &lockfile)?;
+
     Ok(())
+}
+
+/// Names of the plugins installed by risset (`risset list --installed --json`).
+fn list_installed_plugins(globals: &[String]) -> Result<BTreeSet<String>> {
+    let output = Command::new("risset")
+        .args(globals.iter().filter(|g| *g != "--update"))
+        .args(["list", "--installed", "--json"])
+        .output()?;
+
+    if !output.status.success() {
+        return Err(anyhow::anyhow!(
+            "risset list exited with non-zero status:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
+
+    let plugins: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output.stdout)
+        .map_err(|e| anyhow::anyhow!("Cannot parse `risset list --installed --json` output: {}", e))?;
+
+    Ok(plugins.keys().cloned().collect())
 }
 
 pub fn publish_module() -> Result<()> {
@@ -1500,4 +1555,40 @@ pub fn take_project(project: &str) -> Result<()> {
     log_message(LogMessageType::Info("Project is now available. Build and join!".to_string()), Some("TAKE"), true);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod risset_args_tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> { v.iter().map(|x| x.to_string()).collect() }
+
+    #[test]
+    fn split_global_options_and_subcommand() {
+        let (g, cmd, rest) = split_risset_args(&s(&["--debug", "--user-plugins-path", "/tmp/p", "install", "--force", "klib"]));
+        assert_eq!(g, s(&["--debug", "--user-plugins-path", "/tmp/p"]));
+        assert_eq!(cmd.as_deref(), Some("install"));
+        assert_eq!(rest, s(&["--force", "klib"]));
+    }
+
+    #[test]
+    fn split_without_subcommand() {
+        let (g, cmd, rest) = split_risset_args(&s(&["--version"]));
+        assert_eq!(g, s(&["--version"]));
+        assert!(cmd.is_none());
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn glob_matching() {
+        assert!(glob_match("klib", "klib"));
+        assert!(!glob_match("klib", "klib2"));
+        assert!(glob_match("k*", "klib"));
+        assert!(glob_match("?lib", "klib"));
+        assert!(glob_match("[kp]lib", "plib"));
+        assert!(!glob_match("[!kp]lib", "plib"));
+        assert!(!glob_match("k*", "else"));
+        assert!(glob_match("a.b", "a.b"));
+        assert!(!glob_match("a.*", "abc"));
+    }
 }

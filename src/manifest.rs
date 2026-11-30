@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::{ Deserialize, Serialize };
 use colored::*;
-use std::{ collections::{ HashMap, HashSet }, fs, path::Path };
+use std::{ collections::{ BTreeSet, HashMap }, fs, path::Path };
 use crate::{
     colored_name,
     colored_name_version,
@@ -125,8 +125,8 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub dependencies: HashMap<String, String>,
 
-    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
-    pub plugins: HashSet<String>
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub plugins: BTreeSet<String>
 }
 
 impl Manifest {

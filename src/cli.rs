@@ -149,7 +149,7 @@ pub enum CsCommands {
     /// Install plugins using risset
     Risset {
         /// Specify Risset options
-        #[arg(num_args = 0.., trailing_var_arg = true)]
+        #[arg(num_args = 0.., trailing_var_arg = true, allow_hyphen_values = true)]
         rstoptions: Vec<String>
     },
 
